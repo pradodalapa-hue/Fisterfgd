@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JDP Validador de Terreno • Satélite</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, sans-serif; }
+  body { background: #000000; color: #FFD700; display: flex; flex-direction: column; height: 100vh; }
+  #mapa { flex: 1; width: 100%; background: #030508; }
+  .painel {
+    background: #060911; border-top: 2px solid #FFD700; padding: 12px 14px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  }
+  .info h2 { font-size: 14px; color: #FFD700; margin-bottom: 3px; }
+  .info p { font-size: 11px; color: #00F2FF; }
+  .btn-rota {
+    background: #00F2FF; color: #000000; border: none; border-radius: 8px;
+    padding: 10px 12px; font-weight: bold; font-size: 11px; text-decoration: none; white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+  <div id="mapa"></div>
+  <div class="painel">
+    <div class="info">
+      <h2 id="txtNome">Carregando terreno...</h2>
+      <p id="txtDetalhe">JDP Sistemas • Validação por Satélite</p>
+    </div>
+    <a id="btnMaps" class="btn-rota" href="#" target="_blank">📍 ROTA</a>
+  </div>
+
+<script>
+  const params = new URLSearchParams(window.location.search);
+  const nome = params.get('n') || 'Terreno Medido';
+  const area = params.get('a') || '0';
+  const cod = params.get('c') || '';
+  const ptsRaw = params.get('p') || '';
+
+  document.getElementById('txtNome').innerText = `🏡 ${nome}`;
+  document.getElementById('txtDetalhe').innerText = `Área: ${area} m² ${cod ? '• Selo: ' + cod : ''}`;
+
+  const vertices = ptsRaw.split(';')
+    .map(par => par.split(',').map(Number))
+    .filter(c => c.length === 2 && !isNaN(c[0]) && !isNaN(c[1]));
+
+  const map = L.map('mapa', { maxZoom: 22 }).setView([-3.69478, -57.91575], 18);
+  L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+    maxNativeZoom: 18, maxZoom: 22, attribution: 'Satélite • JDP'
+  }).addTo(map);
+
+  if (vertices.length >= 3) {
+    const poly = L.polygon(vertices, {
+      color: '#FFD700', weight: 4, fillColor: '#00F2FF', fillOpacity: 0.25
+    }).addTo(map);
+
+    vertices.forEach((v, i) => {
+      L.circleMarker(v, {
+        radius: 5, color: '#000', weight: 1.5, fillColor: i === 0 ? '#22c55e' : '#FFD700', fillOpacity: 1
+      }).bindTooltip(`M${i + 1}`, { permanent: true, direction: 'top' }).addTo(map);
+    });
+
+    map.fitBounds(poly.getBounds(), { padding: [50, 50], maxZoom: 21 });
+
+    const centro = poly.getBounds().getCenter();
+    document.getElementById('btnMaps').href = `https://maps.google.com/?q=${centro.lat.toFixed(6)},${centro.lng.toFixed(6)}`;
+  }
+</script>
+</body>
+</html>
