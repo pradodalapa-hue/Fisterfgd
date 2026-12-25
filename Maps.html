@@ -6,6 +6,9 @@
 <title>JDP Validador de Terreno • Satélite</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- Firebase SDK Compat -->
+<script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-database-compat.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: monospace; }
   body { background: #000000; color: #FFD700; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
@@ -36,34 +39,32 @@
 <body>
   <div class="topo">
     <h1>JDP SISTEMAS • VALIDAÇÃO</h1>
-    <span id="badgeSelo">SELO OFICIAL</span>
+    <span id="badgeSelo">CONECTANDO...</span>
   </div>
 
   <div id="mapa"></div>
 
   <div class="painel">
     <div class="info">
-      <h2 id="txtNome">Carregando terreno...</h2>
-      <p id="txtDetalhe">JDP Topografia • Satélite</p>
+      <h2 id="txtNome">Buscando terreno...</h2>
+      <p id="txtDetalhe">JDP Topografia • Firebase Realtime</p>
       <small id="txtCentroide">Aguardando coordenadas...</small>
     </div>
     <a id="btnMaps" class="btn-rota" href="#" target="_blank">📍 ROTA</a>
   </div>
 
 <script>
+  // Configuração Firebase (mesma loja do Medidor)
+  const firebaseConfig = { databaseURL: "https://dony-burguers-default-rtdb.firebaseio.com" };
+  if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+  const LOJA_ID = "terrenos_maues";
+
   const params = new URLSearchParams(window.location.search);
-  const nome = params.get('n') || 'Terreno Medido';
-  const area = params.get('a') || '0';
-  const cod = params.get('c') || '';
+  const cod = (params.get('c') || '').trim();
   const ptsRaw = params.get('p') || '';
-
-  document.getElementById('txtNome').innerText = `🏡 ${nome}`;
-  document.getElementById('txtDetalhe').innerText = `Área: ${area} m²`;
-  document.getElementById('badgeSelo').innerText = cod ? cod : 'SATÉLITE';
-
-  const vertices = ptsRaw.split(';')
-    .map(par => par.split(',').map(Number))
-    .filter(c => c.length === 2 && !isNaN(c[0]) && !isNaN(c[1]));
+  const nomeFallback = params.get('n') || 'Terreno Medido';
+  const areaFallback = params.get('a') || '0';
 
   const map = L.map('mapa', { maxZoom: 22 }).setView([-3.69478, -57.91575], 18);
   L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
@@ -72,34 +73,91 @@
     attribution: 'Satélite • JDP Sistemas'
   }).addTo(map);
 
-  if (vertices.length >= 3) {
-    const poly = L.polygon(vertices, {
-      color: '#FFD700',
-      weight: 4,
-      fillColor: '#00F2FF',
-      fillOpacity: 0.25
-    }).addTo(map);
+  let layerAtual = null;
 
-    vertices.forEach((v, i) => {
-      L.circleMarker(v, {
-        radius: 6,
-        color: '#000000',
-        weight: 1.5,
-        fillColor: i === 0 ? '#22c55e' : '#FFD700',
-        fillOpacity: 1
-      })
-      .bindTooltip(`M${i + 1}`, { permanent: true, direction: 'top', offset: [0, -6], className: 'lbl-marco' })
-      .addTo(map);
+  function desenharTerrenoNoMapa(vertices, nome, area, perimetro, seloCod) {
+    if (layerAtual) map.removeLayer(layerAtual);
+    layerAtual = L.featureGroup();
+
+    document.getElementById('badgeSelo').innerText = seloCod || 'SATÉLITE';
+    document.getElementById('txtNome').innerText = `🏡 ${nome}`;
+    const infoPerim = perimetro ? ` • Perímetro: ${Number(perimetro).toFixed(2)} m` : '';
+    document.getElementById('txtDetalhe').innerText = `Área: ${Number(area).toFixed(2)} m²${infoPerim}`;
+
+    if (vertices.length >= 3) {
+      const poly = L.polygon(vertices, {
+        color: '#FFD700',
+        weight: 4,
+        fillColor: '#00F2FF',
+        fillOpacity: 0.25
+      }).addTo(layerAtual);
+
+      vertices.forEach((v, i) => {
+        L.circleMarker(v, {
+          radius: 6,
+          color: '#000000',
+          weight: 1.5,
+          fillColor: i === 0 ? '#22c55e' : '#FFD700',
+          fillOpacity: 1
+        })
+        .bindTooltip(`M${i + 1}`, { permanent: true, direction: 'top', offset: [0, -6], className: 'lbl-marco' })
+        .addTo(layerAtual);
+      });
+
+      layerAtual.addTo(map);
+      map.fitBounds(poly.getBounds(), { padding: [55, 55], maxZoom: 21 });
+
+      const centro = poly.getBounds().getCenter();
+      document.getElementById('txtCentroide').innerText = `Centro: ${centro.lat.toFixed(6)}, ${centro.lng.toFixed(6)}`;
+      document.getElementById('btnMaps').href = `https://maps.google.com/?q=${centro.lat.toFixed(6)},${centro.lng.toFixed(6)}`;
+    } else if (vertices.length > 0) {
+      L.marker(vertices[0]).addTo(layerAtual);
+      layerAtual.addTo(map);
+      map.setView(vertices[0], 19);
+      document.getElementById('txtCentroide').innerText = `Ponto: ${vertices[0][0].toFixed(6)}, ${vertices[0][1].toFixed(6)}`;
+      document.getElementById('btnMaps').href = `https://maps.google.com/?q=${vertices[0][0].toFixed(6)},${vertices[0][1].toFixed(6)}`;
+    }
+  }
+
+  // 1. PRIORIDADE: Ouvir o dossiê completo direto do Firebase pelo código ?c=JDP-XXXX-XXXX
+  if (cod) {
+    document.getElementById('badgeSelo').innerText = cod;
+    db.ref(`lojas/${LOJA_ID}/dossies/${cod}`).on('value', (snapshot) => {
+      const d = snapshot.val();
+      if (!d) {
+        document.getElementById('txtNome').innerText = '⚠️ Terreno não encontrado';
+        document.getElementById('txtDetalhe').innerText = `Código ${cod} não está no Firebase.`;
+        document.getElementById('txtCentroide').innerText = 'Salve o dossiê no Medidor primeiro.';
+        return;
+      }
+
+      const nome = (d.proprietario && d.proprietario.nome) ? d.proprietario.nome : nomeFallback;
+      const area = (d.dimensoes && d.dimensoes.area_metros_quadrados) ? d.dimensoes.area_metros_quadrados : areaFallback;
+      const perim = (d.dimensoes && d.dimensoes.perimetro_total_m) ? d.dimensoes.perimetro_total_m : null;
+
+      let vertices = [];
+      if (Array.isArray(d.marcos) && d.marcos.length > 0) {
+        vertices = d.marcos.slice(0, 4).map(m => [Number(m.lat), Number(m.lon)]).filter(c => !isNaN(c[0]) && !isNaN(c[1]));
+      }
+
+      desenharTerrenoNoMapa(vertices, nome, area, perim, cod);
+    }, (erro) => {
+      console.error('Erro Firebase:', erro);
+      document.getElementById('txtNome').innerText = '❌ Erro de conexão';
+      document.getElementById('txtDetalhe').innerText = 'Não foi possível ler o Firebase.';
     });
-
-    map.fitBounds(poly.getBounds(), { padding: [55, 55], maxZoom: 21 });
-
-    const centro = poly.getBounds().getCenter();
-    document.getElementById('txtCentroide').innerText = `Centro: ${centro.lat.toFixed(6)}, ${centro.lng.toFixed(6)}`;
-    document.getElementById('btnMaps').href = `https://maps.google.com/?q=${centro.lat.toFixed(6)},${centro.lng.toFixed(6)}`;
+  }
+  // 2. FALLBACK: Caso seja um QR Code antigo com coordenadas direto na URL (?p=...)
+  else if (ptsRaw) {
+    const vertices = ptsRaw.split(';')
+      .map(par => par.split(',').map(Number))
+      .filter(c => c.length === 2 && !isNaN(c[0]) && !isNaN(c[1]));
+    desenharTerrenoNoMapa(vertices, nomeFallback, areaFallback, null, 'SATÉLITE');
   } else {
-    document.getElementById('txtDetalhe').innerText = 'Nenhuma coordenada encontrada no QR Code.';
-    document.getElementById('txtCentroide').innerText = 'Verifique o link do documento.';
+    document.getElementById('badgeSelo').innerText = 'SEM CÓDIGO';
+    document.getElementById('txtNome').innerText = 'Nenhum QR Code informado';
+    document.getElementById('txtDetalhe').innerText = 'Aponte a câmera para o Selo Digital do dossiê.';
+    document.getElementById('txtCentroide').innerText = 'Parâmetro ?c= ausente na URL.';
   }
 </script>
 </body>
